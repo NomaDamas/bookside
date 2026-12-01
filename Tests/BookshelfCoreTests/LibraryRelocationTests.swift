@@ -218,6 +218,10 @@ final class LibraryRelocationTests: XCTestCase {
         XCTAssertEqual(try library.store.book(library.alpha.id).activePath, path(new, "Science/alpha_2_ocr.pdf"))
         XCTAssertEqual(Set(try LibraryImporter.add(new, to: library.store).map(\.id)), library.moving)
         XCTAssertEqual(try library.store.books().count, 4)
+        let review = try XCTUnwrap(result.pendingOCRReviews.first)
+        XCTAssertTrue(review.rewrite); XCTAssertNil(review.blocked)
+        try OCRService.accept(decode(review.report), store: library.store)
+        XCTAssertEqual(try library.store.book(library.alpha.id).activePath, path(new, "Science/alpha_3_ocr.pdf"))
     }
 
     /// An unreadable file proves the check uses metadata only; reading a cloud placeholder would download it.
@@ -368,6 +372,19 @@ final class LibraryRelocationTests: XCTestCase {
         XCTAssertEqual(result.pendingOCRReviews.first { $0.bookID == solo.id },
                        RelocationOCRReview(bookID: solo.id, path: FileAccess.canonicalPath(candidate), report: saved.path, rewrite: false))
         try OCRService.accept(decode(saved.path), store: library.store)
+    }
+
+    func testReportOfACandidateOutsideTheOldRootFollowsItsMovedSource() throws {
+        let library = try makeLibrary()
+        let candidate = try write("beta_ocr.pdf", in: root.appendingPathComponent("Elsewhere"))
+        try library.store.holdOCRCandidate(bookID: library.beta.id, url: candidate, report: report("beta.json", library.beta, candidate))
+        try moveLibrary()
+        let result = try library.store.relocate(from: old, to: new, apply: true)
+        let review = try XCTUnwrap(result.pendingOCRReviews.first { $0.bookID == library.beta.id })
+        XCTAssertEqual(review.path, FileAccess.canonicalPath(candidate)); XCTAssertTrue(review.rewrite); XCTAssertNil(review.blocked)
+        XCTAssertEqual(try decode(review.report).path, candidate.path)
+        try OCRService.accept(decode(review.report), store: library.store)
+        XCTAssertEqual(try library.store.book(library.beta.id).activePath, FileAccess.canonicalPath(candidate))
     }
 
     // MARK: - Books that stay unchanged
