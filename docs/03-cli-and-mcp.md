@@ -38,6 +38,7 @@ are **1-based PDF page indices**, which may differ from printed page numbers.
 | `--version` or `version` | Print product version/build without opening a database. |
 | `doctor` | Report library diagnostics, product version/build, and bundle identifier. |
 | `import <PDF-or-folder>` | Register PDFs and original/OCR pairs; update the index. |
+| `relocate <old-folder> <new-folder> [--apply]` | Report which books can follow a moved library folder; `--apply` rewrites their stored paths. See [relocation](#relocate-a-moved-library). |
 | `books [title]` | List books, optionally filtered by title/category. |
 | `inspect <book-id>` | Count PDF/text pages and **persist** inspection metadata. |
 | `read <book-id> <PDF-page>` | Read page text with title, page, ID, and deep link. |
@@ -70,6 +71,52 @@ BOOK_ID="paste-the-id-returned-by-books"
 
 Shell redirection writes `notes.md`; choose a new destination to keep an earlier
 export. Exported notes are not a complete database backup.
+
+### Relocate a moved library
+
+Use `relocate` after a library folder moved, or was copied to another disk or sync provider.
+Run it **before** importing the new folder: an import creates new books there, and notes stay
+on the old ones.
+
+1. Move or copy the folder, keeping the layout below it, and wait until the sync client lists
+   every file. Cloud-only files can stay cloud-only.
+2. Quit Bookside, stop OCR and other commands that write the library, and
+   [back up the data directory](07-data-and-privacy.md#backup-and-restore). The change is one
+   database transaction, but a running app keeps showing the old paths and an OCR run that is
+   still in progress records them again.
+3. Run the dry run and read `counts` and `unchanged`.
+4. Run it again with `--apply`, then open a few books.
+
+```sh
+"$BOOKSIDE_CLI" relocate "/path/to/old library" "/path/to/new library"
+"$BOOKSIDE_CLI" relocate "/path/to/old library" "/path/to/new library" --apply
+```
+
+The old folder need not exist any more. Give it as the paths in `books` output spell it,
+including letter case. The new folder must exist, and neither folder may contain the other.
+Only presence and size are checked; no PDF is opened or downloaded.
+
+| Field | Meaning |
+| --- | --- |
+| `applied` | `false` for a dry run, which changes nothing. |
+| `oldRoot`, `newRoot` | The folders in the form used for matching. |
+| `counts` | `matched` and `unchanged` books, and `sizeNotCompared`: files accepted without a size check because the old file is gone. |
+| `matched` | Each book's `bookID`, `title` and found `files` (`from`, `to`, `sizeCompared`). With `--apply` these books were rewritten. |
+| `unchanged` | Books left exactly as they were: `bookID`, `title`, `reason`, the blocking `path` and, for a conflict, `conflictBookID`. |
+| `pendingOCRReviews` | Matched books with an OCR result waiting for review. It cannot be accepted after relocation; run OCR again. |
+
+| `reason` | Meaning and next step |
+| --- | --- |
+| `missing` | No regular file at `path`. This also covers an older or pending OCR copy that still exists at the old place. Copy the file there and run again. |
+| `size_mismatch` | The file at `path` differs in size from the old one, or is empty while the old one is gone. Finish or repeat the copy and run again. |
+| `conflict` | Another book already records that path or file, usually because the new folder was imported first. There is no merge or delete command: restore a backup made before that import, then relocate. |
+| `root_above_old_root` | The book was imported from `path`, above the old folder. Run `relocate` with `path` as the old folder and its counterpart as the new one. |
+
+Unchanged books do not make the command fail; invalid folders and database errors exit with
+status 1. When no stored path is under the old folder, as on a second run after everything
+moved, the counts are zero and a note goes to stderr. Resolve `unchanged` before importing the
+new folder, because an import adds their files there as new books. Relocation is described in
+[architecture](05-architecture.md#relocating-a-library-root).
 
 ### OCR options
 

@@ -270,9 +270,9 @@ public final class LibraryStore: @unchecked Sendable {
         return text
     }
 
-    private func readingTransaction<T>(_ body: () throws -> T) throws -> T {
+    private func readingTransaction<T>(begin: String = "BEGIN IMMEDIATE", _ body: () throws -> T) throws -> T {
         try synchronized {
-            try exec("BEGIN IMMEDIATE")
+            try exec(begin)
             do { let value = try body(); try exec("COMMIT"); return value }
             catch { try? exec("ROLLBACK"); throw error }
         }
@@ -405,6 +405,33 @@ public final class LibraryStore: @unchecked Sendable {
             var count = NoteCount(); count.notebook = Int(row["notebook"]!) ?? 0; count.excerpts = Int(row["excerpts"]!) ?? 0
             return (row["id"]!, count)
         })
+    }
+}
+
+extension LibraryStore {
+    /// Rewrites the stored paths under `oldRoot` of every book whose files are found under `newRoot`.
+    /// A new column or setting that stores a library path belongs here too. A dry run reads one
+    /// snapshot; applying checks and writes inside one transaction, so another app or CLI write
+    /// cannot land between the two.
+    public func relocate(from oldRoot: URL, to newRoot: URL, apply: Bool = false) throws -> RelocationResult {
+        try readingTransaction(begin: apply ? "BEGIN IMMEDIATE" : "BEGIN") {
+            let rows = { (sql: String) in try self.query(sql).map { OCRPathRow(path: $0["path"]!, bookID: $0["book_id"]!, reportPath: $0["report_path"]) } }
+            let plan = try LibraryRelocation.plan(from: oldRoot, to: newRoot, books: books(),
+                                                  versions: rows("SELECT path,book_id FROM ocr_versions"),
+                                                  candidates: rows("SELECT path,book_id,report_path FROM ocr_candidates"),
+                                                  lastImportRoot: setting("lastImportRoot"))
+            var result = plan.result
+            guard apply else { return result }
+            for move in plan.moves {
+                let book = move.book
+                _ = try query("UPDATE books SET source_path=?,ocr_path=?,root_path=?,file_identity=? WHERE id=?", [book.sourcePath, book.ocrPath, book.rootPath, book.fileIdentity, book.id])
+                for item in move.versions { _ = try query("UPDATE ocr_versions SET path=? WHERE path=?", [item.row.path, item.from]) }
+                for item in move.candidates { _ = try query("UPDATE ocr_candidates SET path=?,report_path=? WHERE path=?", [item.row.path, item.row.reportPath, item.from]) }
+            }
+            if let folder = plan.lastImportRoot { try setSetting("lastImportRoot", value: folder) }
+            result.applied = true
+            return result
+        }
     }
 }
 

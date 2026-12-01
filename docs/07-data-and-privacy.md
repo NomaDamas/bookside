@@ -52,8 +52,10 @@ symlinks, and named folders `_DEDUP_STAGING`, `00-Materials`, `.bookshelf-cache`
 PDF can import it even when its parent would be excluded from a folder scan.
 
 Same-stem `name.pdf` and `name_ocr.pdf` form one book. Known renames preserve the
-book ID using filesystem identity. A move that changes identity, an arbitrary
-translated title alias, or a copy on another filesystem is not automatically resolved.
+book ID using filesystem identity. Import does not resolve a move that changes identity,
+such as a copy on another filesystem, or an arbitrary translated title alias. For a library
+folder that moved, run [`relocate`](03-cli-and-mcp.md#relocate-a-moved-library) before
+importing the new folder.
 Original files stay in place; changing their paths outside the app can make them unavailable.
 
 Cloud placeholders can appear in the library without a bulk download. Download the
@@ -72,8 +74,9 @@ than iCloud Drive. A PDF already in iCloud remains subject to iCloud's own synci
 5. Reopen and verify several books, notebook content, bookmarks, and saved pages.
 
 A Markdown export is useful for portable notes but does not include every database
-field, bookmark, or attachment. A library restored on a machine with different
-absolute PDF paths may need manual reconciliation; there is no automatic relocation tool.
+field, bookmark, or attachment. When a restored library's PDFs sit under a different folder,
+re-link them with [`relocate`](03-cli-and-mcp.md#relocate-a-moved-library). It matches the
+same layout below that folder; other differences need manual reconciliation.
 
 A whole-directory backup can include Codex executor credentials under
 `Agent/Codex` once Codex has been signed in. Keep it private; do not attach it to issues, share it as a sample library,

@@ -26,6 +26,7 @@ flowchart LR
 | --- | --- |
 | `Sources/BookshelfCore/LibraryStore.swift` | SQLite, notebooks, highlights, bookmarks, book registration, OCR selection. |
 | `Sources/BookshelfCore/LibraryImporter.swift` | PDF enumeration, exclusions, same-stem grouping, stable identity registration. |
+| `Sources/BookshelfCore/LibraryRelocation.swift` | Plans a library root move from stored paths and file metadata; `LibraryStore` applies it. |
 | `Sources/BookshelfCore/PDFService.swift` | PDFKit opening, inspection, page text, keyword search, basic OCR validation. |
 | `Sources/BookshelfCore/TextSearchQuery.swift` | Search projection and mapping matches back to original text. |
 | `Sources/BookshelfCore/OCRService.swift`, `OCRQuality.swift` | Process lifecycle, output protection, checks, hashes, review/attachment. |
@@ -48,8 +49,44 @@ without creating a new reading identity.
 Imports match known paths and filesystem identity. NFC-normalized paths avoid
 Unicode filename mismatches. Same-folder `name.pdf` / `name_ocr.pdf` pairs are
 registered together. Accepted OCR versions retain ownership; pending candidates
-are held out of ordinary scans. Arbitrary title aliases and moves that change file
-identity are not a general deduplication or relocation system.
+are held out of ordinary scans. Imports do not follow a move that changes both path and
+filesystem identity, such as a copy to another disk; [relocation](#relocating-a-library-root)
+is the explicit command for that. Arbitrary title aliases are not deduplicated.
+
+## Relocating a library root
+
+`bookside-cli relocate` follows a library folder that moved to another path or filesystem.
+`LibraryRelocation` plans from stored rows and `lstat` results, so it never opens a PDF or
+downloads a cloud placeholder. With `--apply`, `LibraryStore.relocate` plans and writes inside
+one `BEGIN IMMEDIATE` transaction; a dry run reads one snapshot. Import matching is unchanged.
+
+Files are matched by their path relative to the old root. A book moves as a whole or not at all:
+
+- The source and the selected OCR copy under the old root must be regular files at the new
+  path. When the old file still exists, the sizes must be equal; otherwise the new file must
+  not be empty.
+- Older and pending OCR copies follow the same size rule. One that exists in neither place
+  moves with its book.
+- No other book may record a new path or the new source file's filesystem identity.
+- A book imported from a folder above the old root stays, because that folder defines its
+  category.
+
+Contents are never compared. A different file with the same name and size is accepted, and so
+is any non-empty file when the old one is gone.
+
+| Stored value | Relocation |
+| --- | --- |
+| `books.source_path`, `ocr_path`, `root_path` | Old root prefix rewritten. |
+| `books.file_identity` | Taken from the new file when the source moves. |
+| `ocr_versions.path`, `ocr_candidates.path` and `report_path` | Prefix rewritten for matched books. A row whose new path the book already records keeps its path. |
+| `settings` `lastImportRoot` | Rewritten when a book moves and the new folder exists. |
+| `settings` `readerInspection.<book-id>` | Left. The cache is keyed on the file version and is replaced at the next inspection. |
+| Paths inside OCR report files under `Logs/` | Left. A pending review no longer matches its book and cannot be accepted; run OCR again. |
+| IDs, titles, categories, notes, highlights, bookmarks, reading state, conversations, structure pages | Not written. Structure pages follow the file's SHA-256. |
+
+Cover thumbnails in a library's `.bookshelf-cache/` are keyed by the path relative to the
+import folder, so they keep matching when that folder is copied along. A new path column or
+path setting must be added to relocation.
 
 ## Persistence and concurrency
 
