@@ -32,4 +32,6 @@ bookside-cli ocr <id> --review-only > <new-result>.json
 3. Show the user the findings. Attach only when they approve: `bookside-cli ocr-accept <new-result>.json`.
 4. To go back to the original PDF later: `bookside-cli ocr-original <id>`. OCR copies and notes stay.
 
+After `relocate --apply`, accept the `report` path listed in its `pendingOCRReviews` output instead of the earlier result file. Accepting reads both PDFs, so download cloud-only ones first. An entry with `blocked: copy_missing` needs the candidate PDF copied to its `path`. `report_invalid` and `source_changed` need OCR again, and so does `report_outside_logs` when that report names old paths.
+
 Without `--review-only`, the CLI attaches a result automatically when it passes the quality checks and keeps it unattached when a check needs review.

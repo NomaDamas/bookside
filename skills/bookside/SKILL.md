@@ -63,7 +63,8 @@ These commands change the user's data. Run one only when the user asked for that
     - Run without `--apply` first and show the user `counts` and `unchanged`. The output lists every book, so filter it, for example with `jq '{counts, unchanged, pendingOCRReviews}'`.
     - `counts.notFound` counts files of matched books that are in neither place (`found: false`). Name them to the user, because after a move they may only be unsynced.
     - `missing` and `size_mismatch` mean the copy at `path` is absent or incomplete; a file lost before the move is also `missing`. `root_above_old_root` means the book was imported from `path`, so relocate from that folder instead.
-    - Before `--apply`, ask the user to quit Bookside and back up the data directory that `doctor` prints. Books in `pendingOCRReviews` need OCR again.
+    - Before `--apply`, ask the user to quit Bookside and back up the data directory that `doctor` prints.
+    - Keep the `--apply` output. A pending OCR review whose paths moved gets a new report (`rewrite: true`), and `ocr-accept` takes that entry's `report`, not the result file saved earlier. Tell the user which `pendingOCRReviews` entries have `blocked` set; [references/ocr.md](references/ocr.md) covers them.
 - For OCR, read [references/ocr.md](references/ocr.md) first. It creates a new PDF and can run for minutes.
 - `structure <id> --pages <first>-<last>` recognizes tables and formulas on those pages as review candidates. It runs a local engine for several seconds per page, and `--resume` continues a stopped run.
     - `structure-status <id>` shows the engine it found under `engine`. When `python` or `server` is absent there, point the user to the [structure layer guide](https://github.com/NomaDamas/bookside/blob/main/docs/04-ocr.md#tables-and-formulas-structure-layer) instead of installing it, because it downloads a 1.8 GB model.

@@ -411,26 +411,42 @@ public final class LibraryStore: @unchecked Sendable {
 extension LibraryStore {
     /// Rewrites the stored paths under `oldRoot` of every book whose files are found under `newRoot`.
     /// A new column or setting that stores a library path belongs here too. A dry run reads one
-    /// snapshot; applying checks and writes inside one transaction, so another app or CLI write
-    /// cannot land between the two.
+    /// snapshot and writes nothing; applying checks and writes inside one transaction, so another app
+    /// or CLI write cannot land between the two. A saved OCR report is never modified: its pending
+    /// review gets a new report file, which is removed again if the transaction fails.
     public func relocate(from oldRoot: URL, to newRoot: URL, apply: Bool = false) throws -> RelocationResult {
-        try readingTransaction(begin: apply ? "BEGIN IMMEDIATE" : "BEGIN") {
-            let rows = { (sql: String) in try self.query(sql).map { OCRPathRow(path: $0["path"]!, bookID: $0["book_id"]!, reportPath: $0["report_path"]) } }
-            let plan = try LibraryRelocation.plan(from: oldRoot, to: newRoot, books: books(),
-                                                  versions: rows("SELECT path,book_id FROM ocr_versions"),
-                                                  candidates: rows("SELECT path,book_id,report_path FROM ocr_candidates"),
-                                                  lastImportRoot: setting("lastImportRoot"))
-            var result = plan.result
-            guard apply else { return result }
-            for move in plan.moves {
-                let book = move.book
-                _ = try query("UPDATE books SET source_path=?,ocr_path=?,root_path=?,file_identity=? WHERE id=?", [book.sourcePath, book.ocrPath, book.rootPath, book.fileIdentity, book.id])
-                for item in move.versions { _ = try query("UPDATE ocr_versions SET path=? WHERE path=?", [item.row.path, item.from]) }
-                for item in move.candidates { _ = try query("UPDATE ocr_candidates SET path=?,report_path=? WHERE path=?", [item.row.path, item.row.reportPath, item.from]) }
+        var written: [URL] = []
+        do {
+            return try readingTransaction(begin: apply ? "BEGIN IMMEDIATE" : "BEGIN") {
+                let rows = { (sql: String) in try self.query(sql).map { OCRPathRow(path: $0["path"]!, bookID: $0["book_id"]!, reportPath: $0["report_path"]) } }
+                let plan = try LibraryRelocation.plan(from: oldRoot, to: newRoot, books: books(),
+                                                      versions: rows("SELECT path,book_id FROM ocr_versions"),
+                                                      candidates: rows("SELECT path,book_id,report_path FROM ocr_candidates ORDER BY rowid"),
+                                                      lastImportRoot: setting("lastImportRoot"),
+                                                      logs: directory.appendingPathComponent("Logs", isDirectory: true))
+                var result = plan.result
+                guard apply else { return result }
+                for move in plan.moves {
+                    let book = move.book
+                    _ = try query("UPDATE books SET source_path=?,ocr_path=?,root_path=?,file_identity=? WHERE id=?", [book.sourcePath, book.ocrPath, book.rootPath, book.fileIdentity, book.id])
+                    for item in move.versions { _ = try query("UPDATE ocr_versions SET path=? WHERE path=?", [item.row.path, item.from]) }
+                    for item in move.candidates { _ = try query("UPDATE ocr_candidates SET path=?,report_path=? WHERE path=?", [item.row.path, item.row.reportPath, item.from]) }
+                }
+                for copy in plan.reports {
+                    try copy.data.write(to: copy.url, options: .atomic)
+                    written.append(copy.url)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.url.path)
+                    _ = try query("UPDATE ocr_candidates SET report_path=? WHERE path=?", [copy.url.path, result.pendingOCRReviews[copy.review].path])
+                    result.pendingOCRReviews[copy.review].report = copy.url.path
+                }
+                if let folder = plan.lastImportRoot { try setSetting("lastImportRoot", value: folder) }
+                result.applied = true
+                return result
             }
-            if let folder = plan.lastImportRoot { try setSetting("lastImportRoot", value: folder) }
-            result.applied = true
-            return result
+        } catch {
+            // Also covers a failed COMMIT, which happens after the transaction body returns.
+            for url in written { try? FileManager.default.removeItem(at: url) }
+            throw error
         }
     }
 }

@@ -56,9 +56,12 @@ is the explicit command for that. Arbitrary title aliases are not deduplicated.
 ## Relocating a library root
 
 `bookside-cli relocate` follows a library folder that moved to another path or filesystem.
-`LibraryRelocation` plans from stored rows and `lstat` results, so it never opens a PDF or
-downloads a cloud placeholder. With `--apply`, `LibraryStore.relocate` plans and writes inside
-one `BEGIN IMMEDIATE` transaction; a dry run reads one snapshot. Import matching is unchanged.
+`LibraryRelocation` plans from stored rows, `lstat` results and the saved OCR reports, so it
+never opens a PDF or downloads a cloud placeholder. With `--apply`, `LibraryStore.relocate`
+plans and writes inside one `BEGIN IMMEDIATE` transaction; a dry run reads one snapshot and
+writes nothing. New report files are written inside that transaction and removed if it does
+not commit; a process killed in between can leave an unused file in `Logs/`. Import matching
+is unchanged.
 
 Files are matched by their path relative to the old root. A book moves as a whole or not at all:
 
@@ -84,7 +87,7 @@ yet looks like one that was lost earlier.
 | `ocr_versions.path`, `ocr_candidates.path` and `report_path` | Prefix rewritten for matched books. A row whose new path the book already records keeps its path. |
 | `settings` `lastImportRoot` | Rewritten when a book moves and the new folder exists. |
 | `settings` `readerInspection.<book-id>` | Left. The cache is keyed on the file version and is replaced at the next inspection. |
-| Paths inside OCR report files under `Logs/` | Left. A pending review no longer matches its book and cannot be accepted; run OCR again. |
+| OCR report files under `Logs/` | Never modified. When a report of a moved book's pending candidate names a moving path, a new report with the new `sourcePath`, `path` and `reportPath` and every other field replaces it in `ocr_candidates.report_path`. `logPath` is not read back and stays. |
 | Job and backup manifests of the [maintenance scripts](08-pdf-maintenance.md) | Left. They name the old files, so finish or restore a maintenance job before relocating. |
 | IDs, titles, categories, notes, highlights, bookmarks, reading state, conversations, structure pages | Not written. Structure pages follow the file's SHA-256. |
 

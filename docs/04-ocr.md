@@ -62,6 +62,10 @@ and PDFs before accepting:
 "$BOOKSIDE_CLI" ocr-accept ocr-result.json
 ```
 
+If [`relocate --apply`](03-cli-and-mcp.md#pending-ocr-reviews) moved the book while its
+review was pending, accept the report that command lists; the earlier result file names the
+old paths.
+
 To restore the source selection:
 
 ```sh

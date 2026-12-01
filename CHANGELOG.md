@@ -10,8 +10,9 @@ that its Git tag or GitHub Release has been published.
 
 - `bookside-cli relocate <old-folder> <new-folder>` re-links books after a library folder
   moved to another disk or sync provider. Notes, highlights, bookmarks, conversations and
-  reading progress stay on the same books. It only reports until you add `--apply`, checks
-  files by presence and size, and opens or downloads no PDF.
+  reading progress stay on the same books, and OCR results waiting for review can still be
+  accepted. It only reports until you add `--apply`, checks files by presence and size, and
+  opens or downloads no PDF.
 
 ### Fixed
 

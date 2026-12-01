@@ -84,8 +84,8 @@ on the old ones.
    [back up the data directory](07-data-and-privacy.md#backup-and-restore). The change is one
    database transaction, but a running app keeps showing the old paths and an OCR run that is
    still in progress records them again.
-3. Run the dry run and read `counts` and `unchanged`.
-4. Run it again with `--apply`, then open a few books.
+3. Run the dry run and read `counts`, `unchanged` and `pendingOCRReviews`.
+4. Run it again with `--apply`, keep its output, then open a few books.
 
 ```sh
 "$BOOKSIDE_CLI" relocate "/path/to/old library" "/path/to/new library"
@@ -103,7 +103,7 @@ Only presence and size are checked; no PDF is opened or downloaded.
 | `counts` | `matched` and `unchanged` books. Among the files of matched books, `sizeNotCompared` were found without a size check because the old file is gone, and `notFound` are in neither place. |
 | `matched` | Each book's `bookID`, `title` and `files` (`from`, `to`, `found`, `sizeCompared`). With `--apply` these books were rewritten. |
 | `unchanged` | Books left exactly as they were: `bookID`, `title`, `reason`, the blocking `path` and, for a conflict, `conflictBookID`. |
-| `pendingOCRReviews` | Matched books with an OCR result waiting for review. It cannot be accepted after relocation; run OCR again. |
+| `pendingOCRReviews` | OCR results of matched books that wait for review. See [pending reviews](#pending-ocr-reviews). |
 
 | `reason` | Meaning and next step |
 | --- | --- |
@@ -122,6 +122,38 @@ status 1. When no stored path is under the old folder, as on a second run after 
 moved, the counts are zero and a note goes to stderr. Resolve `unchanged` before importing the
 new folder, because an import adds their files there as new books. Relocation is described in
 [architecture](05-architecture.md#relocating-a-library-root).
+
+#### Pending OCR reviews
+
+A saved OCR report names its PDFs by path. When one of those paths moves, `--apply` writes a
+copy of the report with the new paths to `Logs/` in the data directory. The copy keeps every
+other field, and the saved file is not modified. The app's review button then uses the copy.
+With the CLI, pass the entry's `report` from the `--apply` output to `ocr-accept`; a result
+file saved from `ocr` still names the old paths. A later `relocate` run does not list the
+review again.
+
+```sh
+"$BOOKSIDE_CLI" ocr-accept "/path/to/data directory/Logs/ocr-<id>-result.json"
+```
+
+Each candidate has one entry, and the app reviews the last one listed for a book.
+
+| Field | Meaning |
+| --- | --- |
+| `bookID`, `path` | The book and its candidate PDF as recorded after the move. |
+| `report` | The saved report in a dry run; the report recorded for the review after `--apply`. |
+| `rewrite` | `true` when a path in the report moves, so `--apply` writes the copy. |
+| `blocked` | Present when accepting would still fail, or when the report was not examined. |
+
+| `blocked` | Meaning and next step |
+| --- | --- |
+| `report_outside_logs` | The report is outside `Logs/`, so it is neither read nor rewritten. If it names old paths, run OCR again. |
+| `report_invalid` | The report is missing, is not an OCR report or describes another candidate. Run OCR again. |
+| `source_changed` | The report was made from a PDF the book does not open now, for example before another OCR copy was accepted. Run OCR again. |
+| `copy_missing` | No regular file at `path`. Copy the candidate PDF there, then accept the listed `report`. |
+
+`ocr-accept` reads both PDFs to compare their hashes with the report, so download cloud-only
+files before accepting.
 
 ### OCR options
 

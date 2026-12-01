@@ -46,6 +46,28 @@ public struct RelocationCounts: Codable, Sendable, Equatable {
     public var notFound: Int
 }
 
+public enum OCRReviewBlock: String, Codable, Sendable {
+    case reportOutsideLogs = "report_outside_logs"
+    /// The report is missing, is not an OCR report or describes another candidate.
+    case reportInvalid = "report_invalid"
+    case sourceChanged = "source_changed"
+    case copyMissing = "copy_missing"
+}
+
+/// A pending OCR candidate of a matched book.
+public struct RelocationOCRReview: Codable, Sendable, Equatable {
+    public var bookID: String
+    /// The candidate PDF as recorded after the move.
+    public var path: String
+    /// The report recorded after this run: the saved file in a dry run, the new copy after applying.
+    public var report: String
+    /// A path in the saved report moves, so applying writes a copy of it with the new paths.
+    public var rewrite: Bool
+    /// Why accepting would still fail, as far as the report and file metadata tell; a report outside
+    /// `Logs` is not examined. PDF contents are not compared.
+    public var blocked: OCRReviewBlock?
+}
+
 public struct RelocationResult: Codable, Sendable {
     /// False for a dry run, which writes nothing.
     public var applied: Bool
@@ -54,8 +76,8 @@ public struct RelocationResult: Codable, Sendable {
     public var counts: RelocationCounts
     public var matched: [RelocationMatch]
     public var unchanged: [RelocationSkip]
-    /// Matched books with a pending OCR review. Its saved report keeps the old paths, so it cannot be accepted.
-    public var pendingOCRReviews: [String]
+    /// Pending OCR reviews of the matched books. The app reviews the last one listed for a book.
+    public var pendingOCRReviews: [RelocationOCRReview]
 }
 
 /// A row of `ocr_versions` or, with a report, of `ocr_candidates`.
@@ -65,8 +87,8 @@ struct OCRPathRow: Equatable {
     var reportPath: String?
 }
 
-/// Plans the move of a library root from stored rows and file metadata. No PDF is opened,
-/// so cloud placeholders under the new root are not downloaded.
+/// Plans the move of a library root from stored rows, file metadata and the saved OCR reports.
+/// No PDF is opened, so cloud placeholders under the new root are not downloaded.
 enum LibraryRelocation {
     /// The new values of every row of one matched book.
     struct Move {
@@ -74,13 +96,20 @@ enum LibraryRelocation {
         var versions: [(from: String, row: OCRPathRow)]
         var candidates: [(from: String, row: OCRPathRow)]
     }
+    /// A report copy to write when applying, for the review at `review` in the result.
+    struct ReportCopy {
+        var review: Int
+        var url: URL
+        var data: Data
+    }
     struct Plan {
         var result: RelocationResult
         var moves: [Move]
+        var reports: [ReportCopy]
         var lastImportRoot: String?
     }
 
-    static func plan(from oldURL: URL, to newURL: URL, books: [Book], versions: [OCRPathRow], candidates: [OCRPathRow], lastImportRoot: String?) throws -> Plan {
+    static func plan(from oldURL: URL, to newURL: URL, books: [Book], versions: [OCRPathRow], candidates: [OCRPathRow], lastImportRoot: String?, logs: URL) throws -> Plan {
         let newRoot = resolved(newURL)
         guard isDirectory(newRoot) else { throw ShelfError.message("새 폴더를 찾지 못했습니다: \(newRoot)") }
         let recorded = books.flatMap { [$0.sourcePath, $0.rootPath] + [$0.ocrPath].compactMap { $0 } }
@@ -174,15 +203,54 @@ enum LibraryRelocation {
         moves.removeAll { shared.contains($0.book.id) }
         matches.removeAll { shared.contains($0.bookID) }
 
+        var reviews: [RelocationOCRReview] = [], reports: [ReportCopy] = []
+        for move in moves {
+            for row in candidatesByBook[move.book.id] ?? [] {
+                let after = move.candidates.first { $0.from == row.path }?.row ?? row
+                let pending = try pendingReview(from: row, to: after, activePath: move.book.activePath, logs: logs, target: target)
+                if let copy = pending.copy { reports.append(ReportCopy(review: reviews.count, url: copy.url, data: copy.data)) }
+                reviews.append(pending.review)
+            }
+        }
+
         let files = matches.flatMap(\.files)
         let counts = RelocationCounts(matched: matches.count, unchanged: skips.count,
                                       sizeNotCompared: files.filter { $0.found && !$0.sizeCompared }.count,
                                       notFound: files.filter { !$0.found }.count)
         let result = RelocationResult(applied: false, oldRoot: oldRoot, newRoot: newRoot, counts: counts, matched: matches, unchanged: skips,
-                                      pendingOCRReviews: moves.map(\.book.id).filter { candidatesByBook[$0] != nil })
+                                      pendingOCRReviews: reviews)
         // Only the starting folder of the app's file panel; it follows when some book moved and the folder exists.
         let folder = lastImportRoot.map(target)
-        return Plan(result: result, moves: moves, lastImportRoot: !moves.isEmpty && folder != lastImportRoot && folder.map(isDirectory) == true ? folder : nil)
+        return Plan(result: result, moves: moves, reports: reports, lastImportRoot: !moves.isEmpty && folder != lastImportRoot && folder.map(isDirectory) == true ? folder : nil)
+    }
+
+    /// Checks a candidate's saved report and, when a path in it moves, builds the copy with the new
+    /// paths. Every other field is carried over, including ones this version does not know.
+    private static func pendingReview(from row: OCRPathRow, to moved: OCRPathRow, activePath: String, logs: URL,
+                                      target: (String) -> String) throws -> (review: RelocationOCRReview, copy: (url: URL, data: Data)?) {
+        let saved = URL(fileURLWithPath: moved.reportPath!) // `ocr_candidates.report_path` is NOT NULL.
+        var review = RelocationOCRReview(bookID: row.bookID, path: moved.path, report: moved.reportPath!, rewrite: false)
+        guard resolved(saved.deletingLastPathComponent()) == resolved(logs) else {
+            review.blocked = .reportOutsideLogs
+            return (review, nil)
+        }
+        let normalized = { (path: String) in FileAccess.canonicalPath(URL(fileURLWithPath: path)) }
+        guard fileSize(saved.path) != nil, let data = try? Data(contentsOf: saved),
+              let report = try? JSONDecoder().decode(OCRResult.self, from: data),
+              var fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              report.bookID == row.bookID, normalized(report.path) == normalized(row.path) else {
+            review.blocked = .reportInvalid
+            return (review, nil)
+        }
+        let source = target(report.sourcePath)
+        review.blocked = source != activePath ? .sourceChanged : fileSize(moved.path) == nil ? .copyMissing : nil
+        guard source != report.sourcePath || moved.path != row.path else { return (review, nil) }
+        let url = logs.appendingPathComponent("ocr-\(UUID().uuidString)-result.json")
+        fields["sourcePath"] = source
+        if moved.path != row.path { fields["path"] = moved.path }
+        fields["reportPath"] = url.path
+        review.rewrite = true
+        return (review, (url, try JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted, .sortedKeys])))
     }
 
     /// The form `LibraryImporter` records for a chosen folder.
