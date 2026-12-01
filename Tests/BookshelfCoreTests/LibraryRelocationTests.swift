@@ -110,11 +110,11 @@ final class LibraryRelocationTests: XCTestCase {
         XCTAssertFalse(result.applied)
         XCTAssertEqual(result.oldRoot, path(old)); XCTAssertEqual(result.newRoot, path(new))
         XCTAssertEqual(Set(result.matched.map(\.bookID)), library.moving)
-        XCTAssertEqual(result.counts, RelocationCounts(matched: 3, unchanged: 0, sizeNotCompared: 0))
+        XCTAssertEqual(result.counts, RelocationCounts(matched: 3, unchanged: 0, sizeNotCompared: 0, notFound: 0))
         XCTAssertEqual(result.pendingOCRReviews, [library.alpha.id])
         let alpha = try XCTUnwrap(result.matched.first { $0.bookID == library.alpha.id })
         XCTAssertEqual(Set(alpha.files.map(\.to)), Set(["alpha.pdf", "alpha_ocr.pdf", "alpha_2_ocr.pdf", "alpha_3_ocr.pdf"].map { path(new, "Science/" + $0) }))
-        XCTAssertTrue(alpha.files.allSatisfy { $0.to == moved($0.from) && $0.sizeCompared })
+        XCTAssertTrue(alpha.files.allSatisfy { $0.to == moved($0.from) && $0.found && $0.sizeCompared })
         XCTAssertEqual(try snapshot(), tables)
         XCTAssertEqual(try files(new), copies); XCTAssertEqual(try files(old), originals)
     }
@@ -161,7 +161,7 @@ final class LibraryRelocationTests: XCTestCase {
         XCTAssertEqual(try reopened.acceptedStructureMarkdown(bookID: library.alpha.id, fileSHA256: "digest"), [1: "text"])
 
         let rerun = try reopened.relocate(from: old, to: new, apply: true)
-        XCTAssertEqual(rerun.counts, RelocationCounts(matched: 0, unchanged: 0, sizeNotCompared: 0))
+        XCTAssertEqual(rerun.counts, RelocationCounts(matched: 0, unchanged: 0, sizeNotCompared: 0, notFound: 0))
         XCTAssertEqual(try snapshot(), after)
     }
 
@@ -187,8 +187,8 @@ final class LibraryRelocationTests: XCTestCase {
     func testMovedFolderIsMatchedByPresenceWhenTheOldFilesAreGone() throws {
         let library = try makeLibrary(); try moveLibrary()
         let result = try library.store.relocate(from: old, to: new, apply: true)
-        XCTAssertEqual(result.counts, RelocationCounts(matched: 3, unchanged: 0, sizeNotCompared: 6))
-        XCTAssertTrue(result.matched.flatMap(\.files).allSatisfy { !$0.sizeCompared })
+        XCTAssertEqual(result.counts, RelocationCounts(matched: 3, unchanged: 0, sizeNotCompared: 6, notFound: 0))
+        XCTAssertTrue(result.matched.flatMap(\.files).allSatisfy { $0.found && !$0.sizeCompared })
         XCTAssertEqual(try library.store.book(library.alpha.id).activePath, path(new, "Science/alpha_2_ocr.pdf"))
         XCTAssertEqual(Set(try LibraryImporter.add(new, to: library.store).map(\.id)), library.moving)
         XCTAssertEqual(try library.store.books().count, 4)
@@ -238,7 +238,7 @@ final class LibraryRelocationTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: old)
         XCTAssertEqual(try library.store.relocate(from: link, to: new).oldRoot, path(old))
         try FileManager.default.removeItem(at: old)
-        XCTAssertTrue(path(old).hasPrefix("/var/"))
+        guard path(old).hasPrefix("/var/") else { throw XCTSkip("the temporary directory has no /private alias") }
         let result = try library.store.relocate(from: URL(fileURLWithPath: "/private" + path(old) + "/"), to: new)
         XCTAssertEqual(result.oldRoot, path(old)); XCTAssertEqual(result.counts.matched, 3)
     }
@@ -295,10 +295,44 @@ final class LibraryRelocationTests: XCTestCase {
         let library = try makeLibrary(); try copyLibrary()
         for name in ["Science/alpha_ocr.pdf", "Science/alpha_3_ocr.pdf"] { try remove(old, name); try remove(new, name) }
         let result = try library.store.relocate(from: old, to: new, apply: true)
-        XCTAssertEqual(result.counts.matched, 3)
-        XCTAssertEqual(result.matched.first { $0.bookID == library.alpha.id }?.files.count, 2)
+        XCTAssertEqual(result.counts, RelocationCounts(matched: 3, unchanged: 0, sizeNotCompared: 0, notFound: 2))
+        XCTAssertEqual(result.matched.first { $0.bookID == library.alpha.id }?.files.filter { !$0.found }.map(\.to).sorted(),
+                       ["Science/alpha_3_ocr.pdf", "Science/alpha_ocr.pdf"].map { path(new, $0) }.sorted())
         XCTAssertEqual(try sqlite("SELECT COUNT(*) FROM ocr_versions WHERE path='\(path(new, "Science/alpha_ocr.pdf"))'"), "1\n")
         XCTAssertTrue(try library.store.heldOCRPaths().contains(path(new, "Science/alpha_3_ocr.pdf")))
+    }
+
+    /// A source lost before the move must not strand a book that still opens its OCR copy.
+    func testSourceGoneFromBothPlacesFollowsTheSelectedCopy() throws {
+        let library = try makeLibrary()
+        let pair = try library.store.register(source: write("Social/pair.pdf", in: old), ocr: write("Social/pair_ocr.pdf", in: old), root: old)
+        try remove(old, "Science/alpha.pdf"); try remove(old, "Social/pair.pdf")
+        try copyLibrary()
+        let result = try library.store.relocate(from: old, to: new, apply: true)
+        XCTAssertEqual(result.counts, RelocationCounts(matched: 4, unchanged: 0, sizeNotCompared: 0, notFound: 2))
+        for (id, source, selected) in [(library.alpha.id, "Science/alpha.pdf", "Science/alpha_2_ocr.pdf"), (pair.id, "Social/pair.pdf", "Social/pair_ocr.pdf")] {
+            let book = try library.store.book(id)
+            XCTAssertEqual(book.sourcePath, path(new, source)); XCTAssertEqual(book.activePath, path(new, selected))
+            XCTAssertEqual(book.fileIdentity, path(new, source), "A missing file is identified by its path")
+        }
+        let books = try sqlite("SELECT * FROM books WHERE id IN ('\(library.alpha.id)','\(pair.id)') ORDER BY id")
+        XCTAssertEqual(Set(try LibraryImporter.add(new, to: library.store).map(\.id)), library.moving.union([pair.id]))
+        XCTAssertEqual(try library.store.books().count, 5)
+        XCTAssertEqual(try sqlite("SELECT * FROM books WHERE id IN ('\(library.alpha.id)','\(pair.id)') ORDER BY id"), books)
+    }
+
+    func testSourceLeftBehindKeepsTheBook() throws {
+        let library = try makeLibrary(); try copyLibrary(); try remove(new, "Science/alpha.pdf")
+        try assertUnchanged(library, library.alpha, .missing, "Science/alpha.pdf")
+    }
+
+    func testSourceIsRequiredWhenTheSelectedCopyDoesNotMove() throws {
+        let library = try makeLibrary()
+        let solo = try library.store.register(source: write("Social/solo.pdf", in: old), ocr: write("solo_ocr.pdf", in: root.appendingPathComponent("Elsewhere")), root: old)
+        try remove(old, "Social/solo.pdf"); try copyLibrary()
+        let result = try library.store.relocate(from: old, to: new, apply: true)
+        XCTAssertEqual(reasons(result), [solo.id: .missing])
+        XCTAssertEqual(try library.store.book(solo.id), solo)
     }
 
     func testDifferentSizeKeepsTheBook() throws {
@@ -385,7 +419,7 @@ final class LibraryRelocationTests: XCTestCase {
         try FileManager.default.createDirectory(at: new.appendingPathComponent("Later"), withIntermediateDirectories: true)
         let tables = try snapshot()
         let result = try library.store.relocate(from: old, to: new, apply: true)
-        XCTAssertEqual(result.counts, RelocationCounts(matched: 0, unchanged: 3, sizeNotCompared: 0))
+        XCTAssertEqual(result.counts, RelocationCounts(matched: 0, unchanged: 3, sizeNotCompared: 0, notFound: 0))
         XCTAssertEqual(try snapshot(), tables, "The last import folder follows only a moved book")
     }
 

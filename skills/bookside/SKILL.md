@@ -61,7 +61,8 @@ These commands change the user's data. Run one only when the user asked for that
     - Run it before any `import` of the new folder. After such an import it reports `conflict`, and no command merges or deletes the duplicates.
     - Take the old folder from `rootPath` or `sourcePath` in `books` output. The new folder must keep the same layout below it.
     - Run without `--apply` first and show the user `counts` and `unchanged`. The output lists every book, so filter it, for example with `jq '{counts, unchanged, pendingOCRReviews}'`.
-    - `missing` and `size_mismatch` mean the copy at `path` is absent or incomplete. `root_above_old_root` means the book was imported from `path`, so relocate from that folder instead.
+    - `counts.notFound` counts files of matched books that are in neither place (`found: false`). Name them to the user, because after a move they may only be unsynced.
+    - `missing` and `size_mismatch` mean the copy at `path` is absent or incomplete; a file lost before the move is also `missing`. `root_above_old_root` means the book was imported from `path`, so relocate from that folder instead.
     - Before `--apply`, ask the user to quit Bookside and back up the data directory that `doctor` prints. Books in `pendingOCRReviews` need OCR again.
 - For OCR, read [references/ocr.md](references/ocr.md) first. It creates a new PDF and can run for minutes.
 - `structure <id> --pages <first>-<last>` recognizes tables and formulas on those pages as review candidates. It runs a local engine for several seconds per page, and `--resume` continues a stopped run.

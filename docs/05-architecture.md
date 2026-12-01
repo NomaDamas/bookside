@@ -62,26 +62,30 @@ one `BEGIN IMMEDIATE` transaction; a dry run reads one snapshot. Import matching
 
 Files are matched by their path relative to the old root. A book moves as a whole or not at all:
 
-- The source and the selected OCR copy under the old root must be regular files at the new
-  path. When the old file still exists, the sizes must be equal; otherwise the new file must
+- The file the book opens (the selected OCR copy, otherwise the source) must be a regular file
+  at the new path. When that copy lies outside the old root, the source must be instead.
+- Every other file the book records under the old root, such as the source behind a selected
+  OCR copy or an older or pending copy, must follow if it still exists at the old place. One
+  that exists in neither place moves with its book and is reported as not found.
+- A file at the new path must have the old file's size. When the old file is gone, it must
   not be empty.
-- Older and pending OCR copies follow the same size rule. One that exists in neither place
-  moves with its book.
 - No other book may record a new path or the new source file's filesystem identity.
 - A book imported from a folder above the old root stays, because that folder defines its
   category.
 
 Contents are never compared. A different file with the same name and size is accepted, and so
-is any non-empty file when the old one is gone.
+is any non-empty file when the old one is gone. After a move, a file that has not arrived
+yet looks like one that was lost earlier.
 
 | Stored value | Relocation |
 | --- | --- |
 | `books.source_path`, `ocr_path`, `root_path` | Old root prefix rewritten. |
-| `books.file_identity` | Taken from the new file when the source moves. |
+| `books.file_identity` | Taken from the new file when the source moves; the new path when no source file exists. |
 | `ocr_versions.path`, `ocr_candidates.path` and `report_path` | Prefix rewritten for matched books. A row whose new path the book already records keeps its path. |
 | `settings` `lastImportRoot` | Rewritten when a book moves and the new folder exists. |
 | `settings` `readerInspection.<book-id>` | Left. The cache is keyed on the file version and is replaced at the next inspection. |
 | Paths inside OCR report files under `Logs/` | Left. A pending review no longer matches its book and cannot be accepted; run OCR again. |
+| Job and backup manifests of the [maintenance scripts](08-pdf-maintenance.md) | Left. They name the old files, so finish or restore a maintenance job before relocating. |
 | IDs, titles, categories, notes, highlights, bookmarks, reading state, conversations, structure pages | Not written. Structure pages follow the file's SHA-256. |
 
 Cover thumbnails in a library's `.bookshelf-cache/` are keyed by the path relative to the

@@ -1,11 +1,13 @@
 import Foundation
 import Darwin
 
-/// A stored path and the file found for it under the new root.
+/// A stored file path under the old root and where it points after relocation.
 public struct RelocationFile: Codable, Sendable, Equatable {
     public var from: String
     public var to: String
-    /// False when the old file is gone, so only the new file could be checked.
+    /// False for a file that exists in neither place; its record moves with the book.
+    public var found: Bool
+    /// False when there was nothing to compare: the old or the new file does not exist.
     public var sizeCompared: Bool
 }
 
@@ -16,7 +18,7 @@ public struct RelocationMatch: Codable, Sendable, Equatable {
 }
 
 public enum RelocationReason: String, Codable, Sendable {
-    /// No regular file at the new path.
+    /// No regular file at the new path, for the file the book opens or one still at the old place.
     case missing
     /// The new file differs in size from the old one, or is empty while the old one is gone.
     case sizeMismatch = "size_mismatch"
@@ -38,8 +40,10 @@ public struct RelocationSkip: Codable, Sendable, Equatable {
 public struct RelocationCounts: Codable, Sendable, Equatable {
     public var matched: Int
     public var unchanged: Int
-    /// Files of matched books accepted without a size check.
+    /// Files of matched books found at the new path without a size check, because the old file is gone.
     public var sizeNotCompared: Int
+    /// Files of matched books that exist in neither place.
+    public var notFound: Int
 }
 
 public struct RelocationResult: Codable, Sendable {
@@ -120,25 +124,26 @@ enum LibraryRelocation {
                 skip(.rootAboveOldRoot, book.rootPath); continue
             }
 
-            // The source and the selected OCR copy must exist. Older and pending copies follow them.
-            var paths: [(from: String, to: String, required: Bool)] = []
-            func add(_ from: String, _ to: String, required: Bool) {
-                if from != to, !paths.contains(where: { $0.from == from }) { paths.append((from, to, required)) }
+            var paths: [(from: String, to: String)] = []
+            func add(_ from: String, _ to: String) {
+                if from != to, !paths.contains(where: { $0.from == from }) { paths.append((from, to)) }
             }
-            add(book.sourcePath, next.sourcePath, required: true)
-            if let from = book.ocrPath, let to = next.ocrPath { add(from, to, required: true) }
-            for item in move.versions + move.candidates { add(item.from, item.row.path, required: false) }
+            add(book.sourcePath, next.sourcePath)
+            if let from = book.ocrPath, let to = next.ocrPath { add(from, to) }
+            for item in move.versions + move.candidates { add(item.from, item.row.path) }
+            // The file the book opens must be at the new path; the source stands in when that file does not move.
+            // Every other file must follow if it still exists at the old place.
+            let required = paths.contains { $0.from == book.activePath } ? book.activePath : book.sourcePath
 
             var files: [RelocationFile] = [], blocked: (reason: RelocationReason, path: String)?
             for item in paths {
-                let before = fileSize(item.from)
-                guard let after = fileSize(item.to) else {
-                    // A copy that exists in neither place has nothing left to verify.
-                    if item.required || before != nil { blocked = (.missing, item.to); break }
-                    continue
+                let before = fileSize(item.from), after = fileSize(item.to)
+                if let after {
+                    if before.map({ $0 != after }) ?? (after == 0) { blocked = (.sizeMismatch, item.to); break }
+                } else if item.from == required || before != nil {
+                    blocked = (.missing, item.to); break
                 }
-                if before.map({ $0 != after }) ?? (after == 0) { blocked = (.sizeMismatch, item.to); break }
-                files.append(RelocationFile(from: item.from, to: item.to, sizeCompared: before != nil))
+                files.append(RelocationFile(from: item.from, to: item.to, found: after != nil, sizeCompared: before != nil && after != nil))
             }
             if let blocked { skip(blocked.reason, blocked.path); continue }
 
@@ -169,8 +174,10 @@ enum LibraryRelocation {
         moves.removeAll { shared.contains($0.book.id) }
         matches.removeAll { shared.contains($0.bookID) }
 
+        let files = matches.flatMap(\.files)
         let counts = RelocationCounts(matched: matches.count, unchanged: skips.count,
-                                      sizeNotCompared: matches.flatMap(\.files).filter { !$0.sizeCompared }.count)
+                                      sizeNotCompared: files.filter { $0.found && !$0.sizeCompared }.count,
+                                      notFound: files.filter { !$0.found }.count)
         let result = RelocationResult(applied: false, oldRoot: oldRoot, newRoot: newRoot, counts: counts, matched: matches, unchanged: skips,
                                       pendingOCRReviews: moves.map(\.book.id).filter { candidatesByBook[$0] != nil })
         // Only the starting folder of the app's file panel; it follows when some book moved and the folder exists.

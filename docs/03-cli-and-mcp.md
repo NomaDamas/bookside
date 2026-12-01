@@ -100,17 +100,22 @@ Only presence and size are checked; no PDF is opened or downloaded.
 | --- | --- |
 | `applied` | `false` for a dry run, which changes nothing. |
 | `oldRoot`, `newRoot` | The folders in the form used for matching. |
-| `counts` | `matched` and `unchanged` books, and `sizeNotCompared`: files accepted without a size check because the old file is gone. |
-| `matched` | Each book's `bookID`, `title` and found `files` (`from`, `to`, `sizeCompared`). With `--apply` these books were rewritten. |
+| `counts` | `matched` and `unchanged` books. Among the files of matched books, `sizeNotCompared` were found without a size check because the old file is gone, and `notFound` are in neither place. |
+| `matched` | Each book's `bookID`, `title` and `files` (`from`, `to`, `found`, `sizeCompared`). With `--apply` these books were rewritten. |
 | `unchanged` | Books left exactly as they were: `bookID`, `title`, `reason`, the blocking `path` and, for a conflict, `conflictBookID`. |
 | `pendingOCRReviews` | Matched books with an OCR result waiting for review. It cannot be accepted after relocation; run OCR again. |
 
 | `reason` | Meaning and next step |
 | --- | --- |
-| `missing` | No regular file at `path`. This also covers an older or pending OCR copy that still exists at the old place. Copy the file there and run again. |
+| `missing` | No regular file at `path`, which the book opens or which still exists at the old place. Copy the file there and run again. A file that was already gone before the move gets the same reason when the book opens it. |
 | `size_mismatch` | The file at `path` differs in size from the old one, or is empty while the old one is gone. Finish or repeat the copy and run again. |
 | `conflict` | Another book already records that path or file, usually because the new folder was imported first. There is no merge or delete command: restore a backup made before that import, then relocate. |
 | `root_above_old_root` | The book was imported from `path`, above the old folder. Run `relocate` with `path` as the old folder and its counterpart as the new one. |
+
+To match, the file a book opens must be at the new path, and no file it records may be left
+behind at the old place. `found: false` marks a record, such as the original behind a
+selected OCR copy, whose file is in neither place. Check these before applying if the old
+folder was moved rather than copied.
 
 Unchanged books do not make the command fail; invalid folders and database errors exit with
 status 1. When no stored path is under the old folder, as on a second run after everything
