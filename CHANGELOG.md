@@ -6,6 +6,14 @@ that its Git tag or GitHub Release has been published.
 
 ## [Unreleased]
 
+### Added
+
+- `bookside-cli relocate <old-folder> <new-folder>` re-links books after a library folder
+  moved to another disk or sync provider. Notes, highlights, bookmarks, conversations and
+  reading progress stay on the same books, and OCR results waiting for review can still be
+  accepted. It only reports until you add `--apply`, checks files by presence and size, and
+  opens or downloads no PDF.
+
 ### Fixed
 
 - With the Dark icon style on macOS 26, the app icon's B stays cream. In 0.3.0 it turned

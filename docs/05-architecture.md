@@ -26,6 +26,7 @@ flowchart LR
 | --- | --- |
 | `Sources/BookshelfCore/LibraryStore.swift` | SQLite, notebooks, highlights, bookmarks, book registration, OCR selection. |
 | `Sources/BookshelfCore/LibraryImporter.swift` | PDF enumeration, exclusions, same-stem grouping, stable identity registration. |
+| `Sources/BookshelfCore/LibraryRelocation.swift` | Plans a library root move from stored paths and file metadata; `LibraryStore` applies it. |
 | `Sources/BookshelfCore/PDFService.swift` | PDFKit opening, inspection, page text, keyword search, basic OCR validation. |
 | `Sources/BookshelfCore/TextSearchQuery.swift` | Search projection and mapping matches back to original text. |
 | `Sources/BookshelfCore/OCRService.swift`, `OCRQuality.swift` | Process lifecycle, output protection, checks, hashes, review/attachment. |
@@ -48,8 +49,51 @@ without creating a new reading identity.
 Imports match known paths and filesystem identity. NFC-normalized paths avoid
 Unicode filename mismatches. Same-folder `name.pdf` / `name_ocr.pdf` pairs are
 registered together. Accepted OCR versions retain ownership; pending candidates
-are held out of ordinary scans. Arbitrary title aliases and moves that change file
-identity are not a general deduplication or relocation system.
+are held out of ordinary scans. Imports do not follow a move that changes both path and
+filesystem identity, such as a copy to another disk; [relocation](#relocating-a-library-root)
+is the explicit command for that. Arbitrary title aliases are not deduplicated.
+
+## Relocating a library root
+
+`bookside-cli relocate` follows a library folder that moved to another path or filesystem.
+`LibraryRelocation` plans from stored rows, `lstat` results and the saved OCR reports, so it
+never opens a PDF or downloads a cloud placeholder. With `--apply`, `LibraryStore.relocate`
+plans and writes inside one `BEGIN IMMEDIATE` transaction; a dry run reads one snapshot and
+writes nothing. New report files are written inside that transaction and removed if it does
+not commit; a process killed in between can leave an unused file in `Logs/`. Import matching
+is unchanged.
+
+Files are matched by their path relative to the old root. A book moves as a whole or not at all:
+
+- The file the book opens (the selected OCR copy, otherwise the source) must be a regular file
+  at the new path. When that copy lies outside the old root, the source must be instead.
+- Every other file the book records under the old root, such as the source behind a selected
+  OCR copy or an older or pending copy, must follow if it still exists at the old place. One
+  that exists in neither place moves with its book and is reported as not found.
+- A file at the new path must have the old file's size. When the old file is gone, it must
+  not be empty.
+- No other book may record a new path or the new source file's filesystem identity.
+- A book imported from a folder above the old root stays, because that folder defines its
+  category.
+
+Contents are never compared. A different file with the same name and size is accepted, and so
+is any non-empty file when the old one is gone. After a move, a file that has not arrived
+yet looks like one that was lost earlier.
+
+| Stored value | Relocation |
+| --- | --- |
+| `books.source_path`, `ocr_path`, `root_path` | Old root prefix rewritten. |
+| `books.file_identity` | Taken from the new file when the source moves; the new path when no source file exists. |
+| `ocr_versions.path`, `ocr_candidates.path` and `report_path` | Prefix rewritten for matched books. A row whose new path the book already records keeps its path. |
+| `settings` `lastImportRoot` | Rewritten when a book moves and the new folder exists. |
+| `settings` `readerInspection.<book-id>` | Left. The cache is keyed on the file version and is replaced at the next inspection. |
+| OCR report files under `Logs/` | Never modified. When a report of a moved book's pending candidate names a moving path, a new report with the new `sourcePath`, `path` and `reportPath` and every other field replaces it in `ocr_candidates.report_path`. `logPath` is not read back and stays. |
+| Job and backup manifests of the [maintenance scripts](08-pdf-maintenance.md) | Left. They name the old files, so finish or restore a maintenance job before relocating. |
+| IDs, titles, categories, notes, highlights, bookmarks, reading state, conversations, structure pages | Not written. Structure pages follow the file's SHA-256. |
+
+Cover thumbnails in a library's `.bookshelf-cache/` are keyed by the path relative to the
+import folder, so they keep matching when that folder is copied along. A new path column or
+path setting must be added to relocation.
 
 ## Persistence and concurrency
 

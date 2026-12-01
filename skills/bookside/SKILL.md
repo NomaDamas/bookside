@@ -1,6 +1,6 @@
 ---
 name: bookside
-description: Reads and searches the user's Bookside PDF library (서재) with bookside-cli. Checks whether a book is there, finds the PDF page that mentions something, quotes or summarizes pages, and reads notes, highlights and bookmarks. On request it saves notes, bookmarks or reading position, imports PDFs, and re-runs OCR on a library book so the new copy stays attached to that book. Use for requests like "do I have this book", "내 서재에 이 책 있어?", "which page of the book I'm reading mentions X", "그 책 노트에 추가해줘", or re-recognizing a library book whose OCR spacing is broken. Do NOT use for a PDF given by file path that is not a library book, or for OCR of arbitrary images and PDFs.
+description: Reads and searches the user's Bookside PDF library (서재) with bookside-cli. Checks whether a book is there, finds the PDF page that mentions something, quotes or summarizes pages, and reads notes, highlights and bookmarks. On request it saves notes, bookmarks or reading position, imports PDFs, re-links books after the library folder moved, and re-runs OCR on a library book so the new copy stays attached to that book. Use for requests like "do I have this book", "내 서재에 이 책 있어?", "which page of the book I'm reading mentions X", "그 책 노트에 추가해줘", or re-recognizing a library book whose OCR spacing is broken. Do NOT use for a PDF given by file path that is not a library book, or for OCR of arbitrary images and PDFs.
 license: MIT
 compatibility: macOS 14 or later with Bookside.app, which bundles bookside-cli
 metadata:
@@ -56,7 +56,15 @@ These commands change the user's data. Run one only when the user asked for that
 - `note-set <id> "<text>"` replaces the whole notebook. To add to it, run `notes` right before writing and pass the complete new body. For multi-line text, write it to a temporary file and pass `"$(cat <file>)"`.
 - `bookmark <id> <page>` toggles, so running it on a bookmarked page removes the bookmark. Check `bookmarks` in `notes` first.
 - `position <id> <page>` saves the reading page and moves the book to the top of recent books.
-- `import <PDF-or-folder>` registers PDFs. Books already in the library keep their IDs.
+- `import <PDF-or-folder>` registers PDFs. Books already in the library keep their IDs. A copy of a library folder on another disk or sync provider is not recognized, so use `relocate` for it first.
+- `relocate <old-folder> <new-folder>` reports which books can follow a library folder that moved; only `--apply` changes anything. It checks presence and size, and opens or downloads no PDF.
+    - Run it before any `import` of the new folder. After such an import it reports `conflict`, and no command merges or deletes the duplicates.
+    - Take the old folder from `rootPath` or `sourcePath` in `books` output. The new folder must keep the same layout below it.
+    - Run without `--apply` first and show the user `counts` and `unchanged`. The output lists every book, so filter it, for example with `jq '{counts, unchanged, pendingOCRReviews}'`.
+    - `counts.notFound` counts files of matched books that are in neither place (`found: false`). Name them to the user, because after a move they may only be unsynced.
+    - `missing` and `size_mismatch` mean the copy at `path` is absent or incomplete; a file lost before the move is also `missing`. `root_above_old_root` means the book was imported from `path`, so relocate from that folder instead.
+    - Before `--apply`, ask the user to quit Bookside and back up the data directory that `doctor` prints.
+    - Keep the `--apply` output. A pending OCR review whose paths moved gets a new report (`rewrite: true`), and `ocr-accept` takes that entry's `report`, not the result file saved earlier. Tell the user which `pendingOCRReviews` entries have `blocked` set; [references/ocr.md](references/ocr.md) covers them.
 - For OCR, read [references/ocr.md](references/ocr.md) first. It creates a new PDF and can run for minutes.
 - `structure <id> --pages <first>-<last>` recognizes tables and formulas on those pages as review candidates. It runs a local engine for several seconds per page, and `--resume` continues a stopped run.
     - `structure-status <id>` shows the engine it found under `engine`. When `python` or `server` is absent there, point the user to the [structure layer guide](https://github.com/NomaDamas/bookside/blob/main/docs/04-ocr.md#tables-and-formulas-structure-layer) instead of installing it, because it downloads a 1.8 GB model.
@@ -68,5 +76,5 @@ These commands change the user's data. Run one only when the user asked for that
 `bookside-cli read <id> 1` is the check for whether a book can be read now. `iCloud에서 먼저 다운로드해야 하는 PDF입니다` ("download it from iCloud first") also appears when the file no longer exists. Check the path from `books` (`ocrPath` when present, otherwise `sourcePath`) with `test -e "<path>"`.
 
 - The file exists but is cloud-only: run `brctl download "<path>"`, wait for the download, then retry.
-- The file is missing: it was moved, renamed or deleted outside Bookside. Look for another entry with the same title, then list the recorded folder for a file with the same name stem, such as `<stem>_ocr.pdf` or `<stem>_2_ocr.pdf`.
-- To relink, offer to `import` the folder where the file now lives. A file moved or renamed on the same disk keeps its book ID and notes; a re-created copy comes in as a new book, and the old entry keeps the notes.
+- The file is missing: it was moved, renamed or deleted outside Bookside. When a whole folder moved, offer `relocate` before anything else. Otherwise look for another entry with the same title, then list the recorded folder for a file with the same name stem, such as `<stem>_ocr.pdf` or `<stem>_2_ocr.pdf`.
+- To relink a single file, offer to `import` the folder where it now lives. A file moved or renamed on the same disk keeps its book ID and notes; a re-created copy comes in as a new book, and the old entry keeps the notes.

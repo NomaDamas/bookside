@@ -38,6 +38,7 @@ are **1-based PDF page indices**, which may differ from printed page numbers.
 | `--version` or `version` | Print product version/build without opening a database. |
 | `doctor` | Report library diagnostics, product version/build, and bundle identifier. |
 | `import <PDF-or-folder>` | Register PDFs and original/OCR pairs; update the index. |
+| `relocate <old-folder> <new-folder> [--apply]` | Report which books can follow a moved library folder; `--apply` rewrites their stored paths. See [relocation](#relocate-a-moved-library). |
 | `books [title]` | List books, optionally filtered by title/category. |
 | `inspect <book-id>` | Count PDF/text pages and **persist** inspection metadata. |
 | `read <book-id> <PDF-page>` | Read page text with title, page, ID, and deep link. |
@@ -70,6 +71,89 @@ BOOK_ID="paste-the-id-returned-by-books"
 
 Shell redirection writes `notes.md`; choose a new destination to keep an earlier
 export. Exported notes are not a complete database backup.
+
+### Relocate a moved library
+
+Use `relocate` after a library folder moved, or was copied to another disk or sync provider.
+Run it **before** importing the new folder: an import creates new books there, and notes stay
+on the old ones.
+
+1. Move or copy the folder, keeping the layout below it, and wait until the sync client lists
+   every file. Cloud-only files can stay cloud-only.
+2. Quit Bookside, stop OCR and other commands that write the library, and
+   [back up the data directory](07-data-and-privacy.md#backup-and-restore). The change is one
+   database transaction, but a running app keeps showing the old paths and an OCR run that is
+   still in progress records them again.
+3. Run the dry run and read `counts`, `unchanged` and `pendingOCRReviews`.
+4. Run it again with `--apply`, keep its output, then open a few books.
+
+```sh
+"$BOOKSIDE_CLI" relocate "/path/to/old library" "/path/to/new library"
+"$BOOKSIDE_CLI" relocate "/path/to/old library" "/path/to/new library" --apply
+```
+
+The old folder need not exist any more. Give it as the paths in `books` output spell it,
+including letter case. The new folder must exist, and neither folder may contain the other.
+Only presence and size are checked; no PDF is opened or downloaded.
+
+| Field | Meaning |
+| --- | --- |
+| `applied` | `false` for a dry run, which changes nothing. |
+| `oldRoot`, `newRoot` | The folders in the form used for matching. |
+| `counts` | `matched` and `unchanged` books. Among the files of matched books, `sizeNotCompared` were found without a size check because the old file is gone, and `notFound` are in neither place. |
+| `matched` | Each book's `bookID`, `title` and `files` (`from`, `to`, `found`, `sizeCompared`). With `--apply` these books were rewritten. |
+| `unchanged` | Books left exactly as they were: `bookID`, `title`, `reason`, the blocking `path` and, for a conflict, `conflictBookID`. |
+| `pendingOCRReviews` | OCR results of matched books that wait for review. See [pending reviews](#pending-ocr-reviews). |
+
+| `reason` | Meaning and next step |
+| --- | --- |
+| `missing` | No regular file at `path`, which the book opens or which still exists at the old place. Copy the file there and run again. A file that was already gone before the move gets the same reason when the book opens it. |
+| `size_mismatch` | The file at `path` differs in size from the old one, or is empty while the old one is gone. Finish or repeat the copy and run again. |
+| `conflict` | Another book already records that path or file, usually because the new folder was imported first. There is no merge or delete command: restore a backup made before that import, then relocate. |
+| `root_above_old_root` | The book was imported from `path`, above the old folder. Run `relocate` with `path` as the old folder and its counterpart as the new one. |
+
+To match, the file a book opens must be at the new path, and no file it records may be left
+behind at the old place. `found: false` marks a record, such as the original behind a
+selected OCR copy, whose file is in neither place. Check these before applying if the old
+folder was moved rather than copied.
+
+Unchanged books do not make the command fail; invalid folders and database errors exit with
+status 1. When no stored path is under the old folder, as on a second run after everything
+moved, the counts are zero and a note goes to stderr. Resolve `unchanged` before importing the
+new folder, because an import adds their files there as new books. Relocation is described in
+[architecture](05-architecture.md#relocating-a-library-root).
+
+#### Pending OCR reviews
+
+A saved OCR report names its PDFs by path. When one of those paths moves, `--apply` writes a
+copy of the report with the new paths to `Logs/` in the data directory. The copy keeps every
+other field, and the saved file is not modified. The app's review button then uses the copy.
+With the CLI, pass the entry's `report` from the `--apply` output to `ocr-accept`; a result
+file saved from `ocr` still names the old paths. A later `relocate` run does not list the
+review again.
+
+```sh
+"$BOOKSIDE_CLI" ocr-accept "/path/to/data directory/Logs/ocr-<id>-result.json"
+```
+
+Each candidate has one entry, and the app reviews the last one listed for a book.
+
+| Field | Meaning |
+| --- | --- |
+| `bookID`, `path` | The book and its candidate PDF as recorded after the move. |
+| `report` | The saved report in a dry run; the report recorded for the review after `--apply`. |
+| `rewrite` | `true` when a path in the report moves, so `--apply` writes the copy. |
+| `blocked` | Present when accepting would still fail, or when the report was not examined. |
+
+| `blocked` | Meaning and next step |
+| --- | --- |
+| `report_outside_logs` | The report is outside `Logs/`, so it is neither read nor rewritten. If it names old paths, run OCR again. |
+| `report_invalid` | The report is missing, is not an OCR report or describes another candidate. Run OCR again. |
+| `source_changed` | The report was made from a PDF the book does not open now, for example before another OCR copy was accepted. Run OCR again. |
+| `copy_missing` | No regular file at `path`. Copy the candidate PDF there, then accept the listed `report`. |
+
+`ocr-accept` reads both PDFs to compare their hashes with the report, so download cloud-only
+files before accepting.
 
 ### OCR options
 

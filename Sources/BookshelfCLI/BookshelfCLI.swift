@@ -27,6 +27,7 @@ func stderr(_ text: String) { FileHandle.standardError.write(Data((text + "\n").
             Bookside (macOS 14+)
             bookside-cli --version
             bookside-cli import <PDF-or-folder>
+            bookside-cli relocate <old-folder> <new-folder> [--apply]
             bookside-cli books [title]
             bookside-cli read <book-id> <PDF-page>
             bookside-cli search <book-id> <text> [--exact-spacing]
@@ -49,6 +50,8 @@ func stderr(_ text: String) { FileHandle.standardError.write(Data((text + "\n").
             Data location: BOOKSIDE_DATA_DIR or ~/Library/Application Support/Bookside
             (an existing Application Support/Bookshelf library is used in place)
             Search ignores OCR whitespace by default. --exact-spacing preserves word spacing.
+            relocate re-links books after a library folder moved. Without --apply it only reports;
+            it checks files by presence and size and never opens a PDF. Quit the app and back up first.
             MCP exposes only reads. OCR and imports require explicit CLI/app actions.
             structure recognizes tables and formulas as review candidates; only accepted pages reach Pi.
             """)
@@ -68,6 +71,12 @@ func stderr(_ text: String) { FileHandle.standardError.write(Data((text + "\n").
         switch command {
         case "import": print(try encoded(LibraryImporter.add(URL(fileURLWithPath: try argument(1)), to: store)))
         case "books": print(try encoded(store.books(query: args.dropFirst().joined(separator: " "))))
+        case "relocate":
+            let folders = try [argument(1), argument(2)], options = Array(args.dropFirst(3))
+            guard options.isEmpty || options == ["--apply"], folders.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("--") }) else { throw ShelfError.message("사용법: bookside-cli relocate <이전 폴더> <새 폴더> [--apply]") }
+            let result = try store.relocate(from: URL(fileURLWithPath: folders[0]), to: URL(fileURLWithPath: folders[1]), apply: !options.isEmpty)
+            if result.matched.isEmpty && result.unchanged.isEmpty { stderr("이전 폴더 아래에 기록된 책이 없습니다. 이미 옮겼거나, books 출력의 rootPath와 다른 경로입니다.") }
+            print(try encoded(result))
         case "inspect":
             let book = try store.book(argument(1)), result = try PDFService.inspect(book.url)
             try store.updateInspection(bookID: book.id, pageCount: result.pageCount, textPages: result.textPages)

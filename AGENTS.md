@@ -22,6 +22,7 @@ MCP server stays read-only. Follow [CONTRIBUTING.md](CONTRIBUTING.md) for change
 
 - A book ID owns notes, highlights, bookmarks, and progress across PDF/OCR versions.
   Preserve identity and test rescan/reopen behavior when changing asset registration.
+  A new stored library path also belongs in relocation, which never reads PDF contents.
 - Normal app/CLI OCR writes a new file. In-place maintenance requires its explicit
   apply, backup, hash verification, and restore path. Use synthetic copies in checks.
 - Notebook saves use revisions and transactions. Keep conflicting drafts recoverable;
